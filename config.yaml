@@ -1,0 +1,47 @@
+companies_file: companies.csv
+db_path: data/jobradar.db
+poll_interval_minutes: 10
+
+filters:
+  # Title must contain at least one of these (case-insensitive, whole words)
+  title_include:
+    - data engineer
+    - analytics engineer
+    - data platform
+    - data infrastructure
+    - dataops
+    - etl
+    - dbt
+    - bi engineer
+    - business intelligence engineer
+    - data architect
+    - data warehouse
+  # ...and none of these
+  title_exclude:
+    - intern
+    - werkstudent
+    - working student
+    - praktik
+    - student
+    - thesis
+  # Location must contain one of these (jobs without a location always pass)
+  location_include:
+    - berlin
+    - germany
+    - deutschland
+    - remote
+    - europe
+    - emea
+    - dach
+  location_exclude:
+    - united states
+    - usa
+    - us-
+    - canada
+    - india
+    - brazil
+    - latam
+    - amer
+    - americas
+  # Ignore old postings that reappear (re-listed jobs)
+  max_age_days: 7

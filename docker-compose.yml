@@ -1,0 +1,9 @@
+services:
+  jobradar:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/app/data                       # SQLite survives restarts
+      - ./config.yaml:/app/config.yaml:ro      # edit filters without rebuilding
+      - ./companies.csv:/app/companies.csv:ro
