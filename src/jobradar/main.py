@@ -114,7 +114,9 @@ def main(argv: list[str] | None = None) -> None:
         cfg = yaml.safe_load(f)
 
     companies = load_companies(cfg.get("companies_file", "companies.csv"))
-    store = Store(cfg.get("db_path", "data/jobradar.db"))
+    # A dry run must not touch the real database: otherwise the jobs it
+    # "announces" on the console are marked as notified and never reach Telegram.
+    store = Store(":memory:" if args.dry_run else cfg.get("db_path", "data/jobradar.db"))
     job_filter = JobFilter.from_config(cfg.get("filters", {}))
     interval = int(cfg.get("poll_interval_minutes", 10)) * 60
     notify_first = bool(cfg.get("notify_on_first_run", False))

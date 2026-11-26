@@ -46,8 +46,7 @@ companies.csv ──► fetch all boards in parallel ──► SQLite: is this p
 4. **Try it locally.**
    ```bash
    pip install -e ".[dev]"
-   python -m jobradar --once --dry-run   # first run: bootstraps silently
-   python -m jobradar --once --dry-run   # later runs print only new matches
+   python -m jobradar --once --dry-run   # prints what would be sent; uses an in-memory DB, nothing is saved or sent
    ```
 5. **Run it 24/7.** On any small VPS:
    ```bash
