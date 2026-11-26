@@ -14,6 +14,9 @@ Most companies publish jobs in an Applicant Tracking System (ATS) first, and Lin
 | SmartRecruiters | `api.smartrecruiters.com/v1/companies/{slug}/postings` |
 | Personio | `{slug}.jobs.personio.de/xml` |
 | Recruitee | `{slug}.recruitee.com/api/offers/` |
+| Workable | `apply.workable.com/api/v1/widget/accounts/{slug}` |
+| Teamtailor | `{slug}.teamtailor.com/jobs.rss` (public RSS feed) |
+| JOIN | `join.com/companies/{slug}`: no API, reads the JSON embedded in the page (`__NEXT_DATA__`), so it is the most fragile source |
 
 ## How it works
 
@@ -26,7 +29,7 @@ companies.csv ──► fetch all boards in parallel ──► SQLite: is this p
 ```
 
 - **Idempotent:** each posting has a stable key (`ats:company:posting_id`) and is announced once.
-- **Silent bootstrap:** the first time a company is polled, its existing postings are stored without notifications, so adding a company doesn't flood the chat.
+- **Bootstrap:** the first time a company is polled its existing postings are stored. By default (`notify_on_first_run: false`) this is silent, so adding a company doesn't flood the chat. With `notify_on_first_run: true`, matching jobs are sent right away, limited by `max_age_days`.
 - **Fault-isolated:** one broken board (timeout, renamed slug) is logged and skipped. The rest of the run continues.
 
 ## Setup
@@ -64,6 +67,9 @@ Open the company's careers page and look at the URL behind "Apply":
 | `jobs.smartrecruiters.com/Acme/...` | smartrecruiters | `Acme` (case-sensitive) |
 | `acme.jobs.personio.de/...` | personio | `acme` |
 | `acme.recruitee.com/...` | recruitee | `acme` |
+| `apply.workable.com/acme/...` | workable | `acme` |
+| `acme.teamtailor.com/...` | teamtailor | `acme` |
+| `join.com/companies/acme/...` | join | `acme` |
 
 ## Development
 

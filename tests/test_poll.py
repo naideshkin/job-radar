@@ -31,6 +31,15 @@ def test_first_run_is_silent_then_only_new_jobs_notify(monkeypatch, tmp_path):
     ]
 
 
+def test_notify_on_first_run(monkeypatch, tmp_path):
+    store = Store(tmp_path / "db.sqlite")
+    monkeypatch.setattr(jr, "fetch", lambda c: [make(1), make(2, "Designer")])
+    sent = []
+    jr.poll_once([ACME], store, F, lambda j: sent.append(j.uid) or True,
+                 notify_on_first_run=True)
+    assert sent == ["greenhouse:Acme:1"]
+
+
 def test_company_with_empty_board_is_bootstrapped(monkeypatch, tmp_path):
     store = Store(tmp_path / "db.sqlite")
     assert run(monkeypatch, store, []) == []

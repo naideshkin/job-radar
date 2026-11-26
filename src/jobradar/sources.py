@@ -7,10 +7,12 @@ no auth, no scraping of HTML.
 from __future__ import annotations
 
 import html
+import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import requests
 
@@ -201,6 +203,114 @@ def fetch_recruitee(c: Company) -> list[Job]:
     return jobs
 
 
+# --- Workable -------------------------------------------------------------
+
+def fetch_workable(c: Company) -> list[Job]:
+    data = _get(
+        f"https://apply.workable.com/api/v1/widget/accounts/{c.slug}", details="true"
+    ).json()
+    jobs = []
+    for j in data.get("jobs", []):
+        location = ", ".join(x for x in (j.get("city"), j.get("country")) if x)
+        if j.get("telecommuting"):
+            location = f"{location} (remote)" if location else "Remote"
+        jobs.append(
+            Job(
+                source="workable",
+                company=c.name,
+                external_id=str(j.get("shortcode") or j.get("id")),
+                title=j.get("title", ""),
+                location=location,
+                url=j.get("url", ""),
+                published_at=_parse_dt(j.get("published_on") or j.get("created_at")),
+                description=_strip_html(j.get("description")),
+            )
+        )
+    return jobs
+
+
+# --- Teamtailor (public RSS feed) ----------------------------------------
+
+_TT = "{https://teamtailor.com/locations}"
+
+
+def fetch_teamtailor(c: Company) -> list[Job]:
+    root = ET.fromstring(_get(f"https://{c.slug}.teamtailor.com/jobs.rss").content)
+    jobs = []
+    for item in root.iter("item"):
+        places = []
+        for loc in item.iter(f"{_TT}location"):
+            places.append(
+                ", ".join(
+                    x for x in (loc.findtext(f"{_TT}city"), loc.findtext(f"{_TT}country")) if x
+                )
+            )
+        location = " / ".join(dict.fromkeys(p for p in places if p))
+        if item.findtext("remoteStatus", "none") not in ("none", ""):
+            location = f"{location} (remote)" if location else "Remote"
+        try:
+            published = parsedate_to_datetime(item.findtext("pubDate", ""))
+        except (TypeError, ValueError):
+            published = None
+        link = item.findtext("link", "")
+        jobs.append(
+            Job(
+                source="teamtailor",
+                company=c.name,
+                external_id=item.findtext("guid") or link,
+                title=item.findtext("title", ""),
+                location=location,
+                url=link,
+                published_at=published,
+                description=_strip_html(item.findtext("description")),
+            )
+        )
+    return jobs
+
+
+# --- JOIN (join.com) ------------------------------------------------------
+# JOIN has no public API. The company page ships its job list as JSON inside
+# the Next.js __NEXT_DATA__ block, which is what we read (5 jobs per page).
+
+_NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+
+
+def _join_page(slug: str, page: int) -> dict:
+    html_text = _get(f"https://join.com/companies/{slug}", page=page).text
+    m = _NEXT_DATA.search(html_text)
+    if not m:
+        raise ValueError(f"join.com/{slug}: no __NEXT_DATA__ block")
+    return json.loads(m.group(1))["props"]["pageProps"]["pageData"]["jobs"]
+
+
+def fetch_join(c: Company) -> list[Job]:
+    jobs, page = [], 1
+    while True:
+        block = _join_page(c.slug, page)
+        for j in block.get("items", []):
+            city = j.get("city") or {}
+            location = ", ".join(
+                x for x in (city.get("cityName"), city.get("countryName")) if x
+            )
+            if j.get("workplaceType") == "REMOTE" or j.get("remoteType"):
+                location = f"{location} (remote)" if location else "Remote"
+            jobs.append(
+                Job(
+                    source="join",
+                    company=c.name,
+                    external_id=str(j["id"]),
+                    title=j.get("title", ""),
+                    location=location,
+                    url=f"https://join.com/companies/{c.slug}/{j['idParam']}",
+                    published_at=_parse_dt(j.get("createdAt")),
+                )
+            )
+        pagination = block.get("pagination") or {}
+        if page >= pagination.get("pageCount", 1):
+            return jobs
+        page += 1
+
+
 FETCHERS: dict[str, Callable[[Company], list[Job]]] = {
     "greenhouse": fetch_greenhouse,
     "ashby": fetch_ashby,
@@ -208,6 +318,9 @@ FETCHERS: dict[str, Callable[[Company], list[Job]]] = {
     "smartrecruiters": fetch_smartrecruiters,
     "personio": fetch_personio,
     "recruitee": fetch_recruitee,
+    "workable": fetch_workable,
+    "teamtailor": fetch_teamtailor,
+    "join": fetch_join,
 }
 
 

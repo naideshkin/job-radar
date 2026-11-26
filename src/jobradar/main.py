@@ -48,12 +48,19 @@ def _safe_fetch(company: Company) -> tuple[Company, list[Job] | None]:
 
 
 def poll_once(
-    companies, store: Store, job_filter: JobFilter, notify, workers: int = 8
+    companies,
+    store: Store,
+    job_filter: JobFilter,
+    notify,
+    workers: int = 8,
+    notify_on_first_run: bool = False,
 ) -> int:
     """Fetch all boards, store new postings, notify about new matching ones.
 
     The first time a company is seen, its current postings are stored silently,
     otherwise adding a company would flood the chat with its whole backlog.
+    With notify_on_first_run=True matching jobs are sent right away; the
+    filter's max_age_days then keeps old postings out.
     """
     sent = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -67,7 +74,7 @@ def poll_once(
         for job in new:
             matched = job_filter.matches(job)
             notified = False
-            if matched and not bootstrap:
+            if matched and (notify_on_first_run or not bootstrap):
                 notified = notify(job)
                 sent += int(notified)
             store.add(job, matched=matched, notified=notified)
@@ -110,6 +117,7 @@ def main(argv: list[str] | None = None) -> None:
     store = Store(cfg.get("db_path", "data/jobradar.db"))
     job_filter = JobFilter.from_config(cfg.get("filters", {}))
     interval = int(cfg.get("poll_interval_minutes", 10)) * 60
+    notify_first = bool(cfg.get("notify_on_first_run", False))
 
     if args.dry_run:
 
@@ -124,7 +132,9 @@ def main(argv: list[str] | None = None) -> None:
     log.info("Watching %d companies, poll every %d min", len(companies), interval // 60)
     while True:
         started = time.monotonic()
-        sent = poll_once(companies, store, job_filter, notify)
+        sent = poll_once(
+            companies, store, job_filter, notify, notify_on_first_run=notify_first
+        )
         log.info(
             "Poll done in %.1fs, %d notifications", time.monotonic() - started, sent
         )

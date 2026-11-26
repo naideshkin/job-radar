@@ -18,6 +18,10 @@ class FakeResp:
     def content(self):
         return self.payload.encode()
 
+    @property
+    def text(self):
+        return self.payload
+
     def raise_for_status(self):
         pass
 
@@ -120,6 +124,54 @@ def test_recruitee(fake_get):
     }]}})
     [job] = sources.fetch(Company("SOFTGAMES", "recruitee", "softgames"))
     assert job.published_at == datetime(2026, 11, 20, 12, 14, 43, tzinfo=timezone.utc)
+
+
+def test_workable(fake_get):
+    fake_get({"apply.workable.com": {"jobs": [{
+        "title": "Data Engineer", "shortcode": "81B46579FE", "telecommuting": True,
+        "url": "https://apply.workable.com/j/81B46579FE", "published_on": "2026-05-29",
+        "city": "Paris", "country": "France", "description": "<p>Hi</p>",
+    }]}})
+    [job] = sources.fetch(Company("HF", "workable", "huggingface"))
+    assert job.external_id == "81B46579FE"
+    assert job.location == "Paris, France (remote)"
+    assert job.published_at == datetime(2026, 5, 29, tzinfo=timezone.utc)
+
+
+def test_teamtailor(fake_get):
+    rss = """<?xml version="1.0"?>
+<rss version="2.0" xmlns:tt="https://teamtailor.com/locations"><channel><item>
+<title>Data Engineer</title><description>&lt;p&gt;Hi&lt;/p&gt;</description>
+<pubDate>Tue, 24 Nov 2026 10:33:49 +0100</pubDate>
+<link>https://x.teamtailor.com/jobs/1-data-engineer</link>
+<remoteStatus>hybrid</remoteStatus><guid>abc-123</guid>
+<tt:locations><tt:location><tt:city>Berlin</tt:city><tt:country>Germany</tt:country></tt:location></tt:locations>
+</item></channel></rss>"""
+    fake_get({"teamtailor.com": rss})
+    [job] = sources.fetch(Company("X", "teamtailor", "x"))
+    assert job.external_id == "abc-123"
+    assert job.location == "Berlin, Germany (remote)"
+    assert job.published_at is not None and job.description == "Hi"
+
+
+def test_join_paginates(fake_get):
+    import json
+
+    def page(params):
+        n = params["page"]
+        item = {"id": n, "idParam": f"{n}-data-engineer", "title": "Data Engineer",
+                "createdAt": "2026-11-01T10:00:00.000Z", "workplaceType": "REMOTE",
+                "city": {"cityName": "Berlin", "countryName": "Germany"}}
+        data = {"props": {"pageProps": {"pageData": {"jobs": {
+            "items": [item], "pagination": {"page": n, "pageCount": 2}}}}}}
+        return ('<script id="__NEXT_DATA__" type="application/json">'
+                + json.dumps(data) + "</script>")
+
+    fake_get({"join.com": page})
+    jobs = sources.fetch(Company("X", "join", "x"))
+    assert [j.external_id for j in jobs] == ["1", "2"]
+    assert jobs[0].location == "Berlin, Germany (remote)"
+    assert jobs[0].url == "https://join.com/companies/x/1-data-engineer"
 
 
 def test_unknown_ats():
