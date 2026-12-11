@@ -1,6 +1,6 @@
 companies_file: companies.csv
 db_path: data/jobradar.db
-poll_interval_minutes: 10
+poll_interval_minutes: 20
 # true: when a company is seen for the first time, send its currently open matching
 # jobs right away (still limited by max_age_days). false: store them silently.
 notify_on_first_run: true
@@ -67,5 +67,13 @@ filters:
     - mexico
     - israel
     - turkey
+    - philippines
+    - phl
+    - pakistan
+    - nigeria
+    - south africa
+    - argentina
+    - colombia
+    - chile
   # Ignore old postings that reappear (re-listed jobs)
   max_age_days: 7

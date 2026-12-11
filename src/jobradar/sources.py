@@ -129,12 +129,16 @@ def fetch_lever(c: Company) -> list[Job]:
 # --- SmartRecruiters ------------------------------------------------------
 
 def fetch_smartrecruiters(c: Company) -> list[Job]:
+    # Optional country filter in the slug: "BoschGroup@de" -> only German postings.
+    slug, _, country = c.slug.partition("@")
+    extra = {"country": country.lower()} if country else {}
     jobs, offset, limit = [], 0, 100
     while True:
         data = _get(
-            f"https://api.smartrecruiters.com/v1/companies/{c.slug}/postings",
+            f"https://api.smartrecruiters.com/v1/companies/{slug}/postings",
             limit=limit,
             offset=offset,
+            **extra,
         ).json()
         for j in data.get("content", []):
             loc = j.get("location") or {}
@@ -150,7 +154,7 @@ def fetch_smartrecruiters(c: Company) -> list[Job]:
                     external_id=str(j["id"]),
                     title=j.get("name", ""),
                     location=location,
-                    url=f"https://jobs.smartrecruiters.com/{c.slug}/{j['id']}",
+                    url=f"https://jobs.smartrecruiters.com/{slug}/{j['id']}",
                     published_at=_parse_dt(j.get("releasedDate")),
                 )
             )
@@ -330,8 +334,9 @@ def fetch_join(c: Company) -> list[Job]:
 #   -> nvidia/wd5/NVIDIAExternalCareerSite
 # The listing is newest-first but only has relative dates ("Posted 3 Days Ago"),
 # and multi-location jobs show just "2 Locations". So the board is filtered
-# server-side to Germany (the facet id is looked up per tenant) and read until
-# the postings are older than a month.
+# server-side to its German locations (facet ids are looked up per tenant; a
+# company with none returns nothing) and read until the postings are older
+# than a month.
 
 WORKDAY_PAGE = 20
 WORKDAY_MAX_PAGES = 25
@@ -347,18 +352,36 @@ def _workday_posted(text: str | None) -> datetime | None:
     return now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days)
 
 
-def _workday_find_facet(facets: list, names=("germany", "deutschland")) -> tuple[str, str] | None:
-    """Find (facetParameter, id) of the Germany entry in a Workday facet tree."""
-    for f in facets:
-        param = f.get("facetParameter")
-        for v in f.get("values", []):
-            if "values" in v:
-                found = _workday_find_facet([v])
-                if found:
-                    return found
-            elif param and str(v.get("descriptor", "")).strip().lower() in names:
-                return param, v["id"]
-    return None
+_DE_PLACE = re.compile(
+    r"germany|deutschland|berlin|m[uü]nchen|munich|hamburg|frankfurt|k[oö]ln|cologne|"
+    r"d[uü]sseldorf|stuttgart|leipzig|dresden|hannover|n[uü]rnberg|nuremberg|bremen|"
+    r"bonn|essen|dortmund|mannheim|karlsruhe|potsdam|walldorf",
+    re.I,
+)
+
+
+def _workday_german_locations(facets: list, param: str | None = None) -> tuple[dict, bool]:
+    """Collect ids of German locations from a Workday facet tree.
+
+    Returns ({facetParameter: [ids]}, saw_location_facet). Location facets are
+    the ones whose parameter name contains "location"; their leaves are
+    entries like "Frankfurt, Germany" or "Germany (Virtual)".
+    """
+    found: dict[str, list[str]] = {}
+    saw = False
+    for node in facets:
+        if "values" in node:
+            sub, sub_saw = _workday_german_locations(
+                node["values"], node.get("facetParameter") or param
+            )
+            for k, ids in sub.items():
+                found.setdefault(k, []).extend(ids)
+            saw = saw or sub_saw or "location" in (node.get("facetParameter") or "").lower()
+        elif param and "location" in param.lower():
+            saw = True
+            if _DE_PLACE.search(str(node.get("descriptor", ""))):
+                found.setdefault(param, []).append(node["id"])
+    return found, saw
 
 
 def fetch_workday(c: Company) -> list[Job]:
@@ -374,8 +397,11 @@ def fetch_workday(c: Company) -> list[Job]:
             api, {"appliedFacets": facets, "limit": limit, "offset": offset, "searchText": ""}
         ).json()
 
-    germany = _workday_find_facet(page(0, {}, limit=1).get("facets", []))
-    applied = {germany[0]: [germany[1]]} if germany else {}
+    german, has_locations = _workday_german_locations(page(0, {}, limit=1).get("facets", []))
+    if has_locations and not german:
+        return []  # the company has no job location in Germany at all
+    applied = german  # empty when the board has no location facet: read it unfiltered
+    germany = bool(german)
 
     jobs: list[Job] = []
     total = None

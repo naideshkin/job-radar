@@ -227,6 +227,21 @@ def test_workday_bad_slug():
         sources.fetch(Company("X", "workday", "just-a-name"))
 
 
+def test_smartrecruiters_country_suffix(fake_get):
+    seen = {}
+
+    def payload(params):
+        seen.update(params)
+        return {"totalFound": 1, "content": [{"id": "1", "name": "Data Engineer",
+                "releasedDate": "2026-11-20T10:00:00Z",
+                "location": {"city": "Berlin", "country": "de"}}]}
+
+    fake_get({"smartrecruiters.com": payload})
+    [job] = sources.fetch(Company("Bosch", "smartrecruiters", "BoschGroup@de"))
+    assert seen["country"] == "de"
+    assert job.url == "https://jobs.smartrecruiters.com/BoschGroup/1"
+
+
 def test_unknown_ats():
     with pytest.raises(ValueError):
         sources.fetch(Company("X", "nosuchats", "x"))

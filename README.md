@@ -64,7 +64,7 @@ Open the company's careers page and look at the URL behind "Apply":
 | `job-boards.greenhouse.io/acme/...` or `?gh_jid=` | greenhouse | `acme` |
 | `jobs.ashbyhq.com/acme/...` | ashby | `acme` |
 | `jobs.lever.co/acme/...` | lever | `acme` |
-| `jobs.smartrecruiters.com/Acme/...` | smartrecruiters | `Acme` (case-sensitive) |
+| `jobs.smartrecruiters.com/Acme/...` | smartrecruiters | `Acme` (case-sensitive; `Acme@de` keeps only German postings) |
 | `acme.jobs.personio.de/...` | personio | `acme` |
 | `acme.recruitee.com/...` | recruitee | `acme` |
 | `apply.workable.com/acme/...` | workable | `acme` |
