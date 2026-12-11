@@ -17,6 +17,7 @@ Most companies publish jobs in an Applicant Tracking System (ATS) first, and Lin
 | Workable | `apply.workable.com/api/v1/widget/accounts/{slug}` |
 | Teamtailor | `{slug}.teamtailor.com/jobs.rss` (public RSS feed) |
 | JOIN | `join.com/companies/{slug}`: no API, reads the JSON embedded in the page (`__NEXT_DATA__`), so it is the most fragile source |
+| Workday | `{tenant}.{wdN}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs` (JSON, filtered to Germany server-side; dates are relative, so approximate) |
 
 ## How it works
 
@@ -69,6 +70,7 @@ Open the company's careers page and look at the URL behind "Apply":
 | `apply.workable.com/acme/...` | workable | `acme` |
 | `acme.teamtailor.com/...` | teamtailor | `acme` |
 | `join.com/companies/acme/...` | join | `acme` |
+| `acme.wd3.myworkdayjobs.com/en-US/Careers` | workday | `acme/wd3/Careers` (tenant/datacenter/site, all three needed) |
 
 ## Development
 

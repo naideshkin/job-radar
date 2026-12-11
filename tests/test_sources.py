@@ -1,5 +1,5 @@
 """Parser tests on trimmed real API responses (shapes captured Nov 2026)."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -154,7 +154,8 @@ def test_teamtailor(fake_get):
     assert job.published_at is not None and job.description == "Hi"
 
 
-def test_join_paginates(fake_get):
+@pytest.mark.parametrize("shape", ["next_data", "island"])
+def test_join_paginates(fake_get, shape):
     import json
 
     def page(params):
@@ -162,10 +163,13 @@ def test_join_paginates(fake_get):
         item = {"id": n, "idParam": f"{n}-data-engineer", "title": "Data Engineer",
                 "createdAt": "2026-11-01T10:00:00.000Z", "workplaceType": "REMOTE",
                 "city": {"cityName": "Berlin", "countryName": "Germany"}}
-        data = {"props": {"pageProps": {"pageData": {"jobs": {
-            "items": [item], "pagination": {"page": n, "pageCount": 2}}}}}}
-        return ('<script id="__NEXT_DATA__" type="application/json">'
-                + json.dumps(data) + "</script>")
+        page_data = {"jobs": {"items": [item], "pagination": {"page": n, "pageCount": 2}}}
+        if shape == "next_data":
+            data = {"props": {"pageProps": {"pageData": page_data}}}
+            return ('<script id="__NEXT_DATA__" type="application/json">'
+                    + json.dumps(data) + "</script>")
+        return ('<script type="application/json" id="island-page-data">'
+                + json.dumps({"pageData": page_data}) + "</script>")
 
     fake_get({"join.com": page})
     jobs = sources.fetch(Company("X", "join", "x"))
@@ -174,6 +178,55 @@ def test_join_paginates(fake_get):
     assert jobs[0].url == "https://join.com/companies/x/1-data-engineer"
 
 
+def _workday_page(items, total, facets=None):
+    return {"total": total, "facets": facets or [], "jobPostings": items}
+
+
+GERMANY_FACETS = [{"facetParameter": "locationMainGroup", "values": [
+    {"facetParameter": "locationHierarchy1", "descriptor": "Locations", "values": [
+        {"descriptor": "France", "id": "fr-id"}, {"descriptor": "Germany", "id": "de-id"}]}]}]
+
+
+def test_workday_germany_facet_and_paging(monkeypatch):
+    calls = []
+
+    def post(url, payload):
+        calls.append(payload)
+        if payload["limit"] == 1:  # facet discovery
+            return FakeResp(_workday_page([], 0, GERMANY_FACETS))
+        items = [{"title": f"Data Engineer {payload['offset'] + i}",
+                  "externalPath": f"/job/Berlin/x_JR{payload['offset'] + i}",
+                  "locationsText": "2 Locations" if i == 0 else "Berlin",
+                  "postedOn": "Posted Today", "bulletFields": [f"JR{payload['offset'] + i}"]}
+                 for i in range(sources.WORKDAY_PAGE)]
+        return FakeResp(_workday_page(items, 25))  # 25 total -> 2 pages (second is full here)
+    monkeypatch.setattr(sources, "_post", post)
+    monkeypatch.setattr(sources, "WORKDAY_PAGE", 20)
+
+    jobs = sources.fetch(Company("Acme", "workday", "acme/wd3/Careers"))
+    assert len(jobs) == 40  # two pages of 20: stops because offset 40 >= total 25
+    assert calls[1]["appliedFacets"] == {"locationHierarchy1": ["de-id"]}
+    assert jobs[0].location == "2 Locations, Germany"   # filtered to Germany: make it pass
+    assert jobs[1].location == "Berlin, Germany"
+    assert jobs[0].external_id == "JR0"
+    assert jobs[0].url == "https://acme.wd3.myworkdayjobs.com/en-US/Careers/job/Berlin/x_JR0"
+    assert jobs[0].published_at is not None
+
+
+def test_workday_relative_dates():
+    now = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    assert sources._workday_posted("Posted Today") == now
+    assert sources._workday_posted("Posted Yesterday") == now - timedelta(days=1)
+    assert sources._workday_posted("Posted 5 Days Ago") == now - timedelta(days=5)
+    assert sources._workday_posted("Posted 30+ Days Ago") == now - timedelta(days=30)
+    assert sources._workday_posted("something else") is None
+
+
+def test_workday_bad_slug():
+    with pytest.raises(ValueError):
+        sources.fetch(Company("X", "workday", "just-a-name"))
+
+
 def test_unknown_ats():
     with pytest.raises(ValueError):
-        sources.fetch(Company("X", "workday", "x"))
+        sources.fetch(Company("X", "nosuchats", "x"))

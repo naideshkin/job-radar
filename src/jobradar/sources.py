@@ -11,7 +11,7 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 import requests
@@ -27,6 +27,12 @@ _session.headers.update(HEADERS)
 
 def _get(url: str, **params) -> requests.Response:
     resp = _session.get(url, params=params or None, timeout=TIMEOUT)
+    resp.raise_for_status()
+    return resp
+
+
+def _post(url: str, payload: dict) -> requests.Response:
+    resp = _session.post(url, json=payload, timeout=TIMEOUT)
     resp.raise_for_status()
     return resp
 
@@ -269,18 +275,25 @@ def fetch_teamtailor(c: Company) -> list[Job]:
 
 
 # --- JOIN (join.com) ------------------------------------------------------
-# JOIN has no public API. The company page ships its job list as JSON inside
-# the Next.js __NEXT_DATA__ block, which is what we read (5 jobs per page).
+# JOIN has no public API. The company page embeds its job list as JSON in a
+# <script> block (5 jobs per page). The block has changed once already, so
+# both known shapes are accepted:
+#   <script id="__NEXT_DATA__">   {"props": {"pageProps": {"pageData": ...}}}
+#   <script id="island-page-data"> {"pageData": ...}
 
-_NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+_JOIN_JSON = re.compile(
+    r'<script[^>]*\bid="(?:__NEXT_DATA__|island-page-data)"[^>]*>(.*?)</script>', re.S
+)
 
 
 def _join_page(slug: str, page: int) -> dict:
     html_text = _get(f"https://join.com/companies/{slug}", page=page).text
-    m = _NEXT_DATA.search(html_text)
+    m = _JOIN_JSON.search(html_text)
     if not m:
-        raise ValueError(f"join.com/{slug}: no __NEXT_DATA__ block")
-    return json.loads(m.group(1))["props"]["pageProps"]["pageData"]["jobs"]
+        raise ValueError(f"join.com/{slug}: no embedded job data found (page layout changed?)")
+    data = json.loads(m.group(1))
+    page_data = data.get("pageData") or data["props"]["pageProps"]["pageData"]
+    return page_data["jobs"]
 
 
 def fetch_join(c: Company) -> list[Job]:
@@ -311,6 +324,89 @@ def fetch_join(c: Company) -> list[Job]:
         page += 1
 
 
+# --- Workday --------------------------------------------------------------
+# Slug is "tenant/wdN/site", read off the careers URL:
+#   https://nvidia.wd5.myworkdayjobs.com/en-US/NVIDIAExternalCareerSite
+#   -> nvidia/wd5/NVIDIAExternalCareerSite
+# The listing is newest-first but only has relative dates ("Posted 3 Days Ago"),
+# and multi-location jobs show just "2 Locations". So the board is filtered
+# server-side to Germany (the facet id is looked up per tenant) and read until
+# the postings are older than a month.
+
+WORKDAY_PAGE = 20
+WORKDAY_MAX_PAGES = 25
+_POSTED = re.compile(r"posted\s+(?:(today)|(yesterday)|(\d+)\+?\s+days?\s+ago)", re.I)
+
+
+def _workday_posted(text: str | None) -> datetime | None:
+    m = _POSTED.search(text or "")
+    if not m:
+        return None
+    days = 0 if m.group(1) else 1 if m.group(2) else int(m.group(3))
+    now = datetime.now(timezone.utc)
+    return now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days)
+
+
+def _workday_find_facet(facets: list, names=("germany", "deutschland")) -> tuple[str, str] | None:
+    """Find (facetParameter, id) of the Germany entry in a Workday facet tree."""
+    for f in facets:
+        param = f.get("facetParameter")
+        for v in f.get("values", []):
+            if "values" in v:
+                found = _workday_find_facet([v])
+                if found:
+                    return found
+            elif param and str(v.get("descriptor", "")).strip().lower() in names:
+                return param, v["id"]
+    return None
+
+
+def fetch_workday(c: Company) -> list[Job]:
+    try:
+        tenant, dc, site = c.slug.split("/")
+    except ValueError:
+        raise ValueError(f"Workday slug must be tenant/wdN/site, got '{c.slug}'") from None
+    base = f"https://{tenant}.{dc}.myworkdayjobs.com"
+    api = f"{base}/wday/cxs/{tenant}/{site}/jobs"
+
+    def page(offset: int, facets: dict, limit: int = WORKDAY_PAGE) -> dict:
+        return _post(
+            api, {"appliedFacets": facets, "limit": limit, "offset": offset, "searchText": ""}
+        ).json()
+
+    germany = _workday_find_facet(page(0, {}, limit=1).get("facets", []))
+    applied = {germany[0]: [germany[1]]} if germany else {}
+
+    jobs: list[Job] = []
+    total = None
+    for n in range(WORKDAY_MAX_PAGES):
+        data = page(n * WORKDAY_PAGE, applied)
+        total = data.get("total") or total or 0  # only the first page reports it
+        postings = data.get("jobPostings", [])
+        for j in postings:
+            location = j.get("locationsText", "")
+            if germany and "germany" not in location.lower():
+                location = f"{location}, Germany" if location else "Germany"
+            path = j.get("externalPath", "")
+            bullets = j.get("bulletFields") or []
+            jobs.append(
+                Job(
+                    source="workday",
+                    company=c.name,
+                    external_id=str(bullets[0]) if bullets else path,
+                    title=j.get("title", ""),
+                    location=location,
+                    url=f"{base}/en-US/{site}{path}",
+                    published_at=_workday_posted(j.get("postedOn")),
+                )
+            )
+        if not postings or (n + 1) * WORKDAY_PAGE >= total:
+            break
+        if all("30+" in (j.get("postedOn") or "") for j in postings):
+            break
+    return jobs
+
+
 FETCHERS: dict[str, Callable[[Company], list[Job]]] = {
     "greenhouse": fetch_greenhouse,
     "ashby": fetch_ashby,
@@ -321,6 +417,7 @@ FETCHERS: dict[str, Callable[[Company], list[Job]]] = {
     "workable": fetch_workable,
     "teamtailor": fetch_teamtailor,
     "join": fetch_join,
+    "workday": fetch_workday,
 }
 
 
